@@ -33,15 +33,10 @@ import (
 	md "cloud.google.com/go/compute/metadata"
 	oc_prometheus "contrib.go.opencensus.io/exporter/prometheus"
 	oc_stackdriver "contrib.go.opencensus.io/exporter/stackdriver"
-	"github.com/Stackdriver/stackdriver-prometheus-sidecar/metadata"
-	"github.com/Stackdriver/stackdriver-prometheus-sidecar/retrieval"
-	"github.com/Stackdriver/stackdriver-prometheus-sidecar/stackdriver"
-	"github.com/Stackdriver/stackdriver-prometheus-sidecar/tail"
-	"github.com/Stackdriver/stackdriver-prometheus-sidecar/targets"
 	"github.com/ghodss/yaml"
 	"github.com/go-kit/kit/log"
 	"github.com/go-kit/kit/log/level"
-	conntrack "github.com/mwitkow/go-conntrack"
+	"github.com/mwitkow/go-conntrack"
 	"github.com/oklog/oklog/pkg/group"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -62,7 +57,13 @@ import (
 	metric_pb "google.golang.org/genproto/googleapis/api/metric"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/resolver/manual"
-	kingpin "gopkg.in/alecthomas/kingpin.v2"
+	"gopkg.in/alecthomas/kingpin.v2"
+
+	"github.com/Stackdriver/stackdriver-prometheus-sidecar/metadata"
+	"github.com/Stackdriver/stackdriver-prometheus-sidecar/retrieval"
+	"github.com/Stackdriver/stackdriver-prometheus-sidecar/stackdriver"
+	"github.com/Stackdriver/stackdriver-prometheus-sidecar/tail"
+	"github.com/Stackdriver/stackdriver-prometheus-sidecar/targets"
 )
 
 var (
@@ -174,6 +175,7 @@ type mainConfig struct {
 	MetricsPrefix         string
 	UseGKEResource        bool
 	StoreInFilesDirectory string
+	ReportingInterval     time.Duration
 	WALDirectory          string
 	PrometheusURL         *url.URL
 	ListenAddress         string
@@ -236,6 +238,9 @@ func main() {
 
 	a.Flag("stackdriver.store-in-files-directory", "If specified, store the CreateTimeSeriesRequest protobuf messages to files under this directory, instead of sending protobuf messages to Stackdriver Monitoring API.").
 		StringVar(&cfg.StoreInFilesDirectory)
+
+	a.Flag("stackdriver.reporting.interval", "Interval at which to report metrics to Stackdriver.").
+		Default("60s").DurationVar(&cfg.ReportingInterval)
 
 	a.Flag("prometheus.wal-directory", "Directory from where to read the Prometheus TSDB WAL.").
 		Default("data/wal").StringVar(&cfg.WALDirectory)
@@ -328,12 +333,11 @@ func main() {
 			}
 			view.RegisterExporter(promExporter)
 		case "stackdriver":
-			const reportingInterval = 60 * time.Second
 			sd, err := oc_stackdriver.NewExporter(oc_stackdriver.Options{
 				ProjectID: *projectID,
 				// If the OpenCensus resource environment variables aren't set, the monitored resource will likely fall back to `generic_task`.
 				ResourceDetector:  resource.FromEnv,
-				ReportingInterval: reportingInterval,
+				ReportingInterval: cfg.ReportingInterval,
 				// Disable default `opencensus_task` label.
 				DefaultMonitoringLabels: &oc_stackdriver.Labels{},
 				GetMetricType: func(v *view.View) string {
@@ -351,7 +355,7 @@ func main() {
 			}
 			defer sd.Flush()
 			view.RegisterExporter(sd)
-			view.SetReportingPeriod(reportingInterval)
+			view.SetReportingPeriod(cfg.ReportingInterval)
 		default:
 			level.Error(logger).Log("msg", "Unknown monitoring backend", "backend", backend)
 			os.Exit(1)
@@ -576,7 +580,7 @@ func main() {
 				if err := queueManager.Start(); err != nil {
 					return err
 				}
-				level.Info(logger).Log("msg", "Stackdriver client started")
+				level.Info(logger).Log("msg", "Stackdriver client started", "interval", cfg.ReportingInterval)
 				<-cancel
 				return nil
 			},

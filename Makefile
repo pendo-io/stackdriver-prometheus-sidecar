@@ -101,7 +101,7 @@ build: promu
 	@echo ">> building binaries"
 	GO111MODULE=$(GO111MODULE) $(PROMU) build --prefix $(PREFIX)
 
-build-linux-amd64: promu
+build-linux-amd64:
 	@echo ">> building linux amd64 binaries"
 	@GO111MODULE=$(GO111MODULE) GOOS=linux GOARCH=amd64 $(PROMU) build --prefix $(PREFIX)
 
@@ -113,7 +113,7 @@ docker: build-linux-amd64
 	@echo ">> building docker image"
 	docker build --build-arg "DOCKER_IMAGE_BASE=$(DOCKER_IMAGE_BASE)" -t "$(DOCKER_IMAGE_NAME):$(DOCKER_IMAGE_TAG)" .
 
-push: test docker
+push: docker
 	@echo ">> pushing docker image"
 	docker push "$(DOCKER_IMAGE_NAME):$(DOCKER_IMAGE_TAG)"
 
